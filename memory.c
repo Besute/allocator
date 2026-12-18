@@ -119,11 +119,24 @@ int allocator_init(allocator_context init_context, allocator_context *where_to_i
         return 5;
     }
 
-    if ((allocator_placement = (
-    init_context == NULL 
-        ? malloc(available_space_size + get_sorted_list_allocator_meta_size()) 
-        : ((*((allocate_implementation *) (((void **) (((allocator_context *) init_context) + 1)) + 1)))(init_context, available_space_size + get_sorted_list_allocator_meta_size()))
-    )) == NULL) {
+
+    if (available_space_size >
+        SIZE_MAX - get_sorted_list_allocator_meta_size()) {
+        return 7;
+    }
+
+    size_t total_size = available_space_size + get_sorted_list_allocator_meta_size();
+
+    if (init_context == NULL) {
+        allocator_placement = malloc(total_size);
+    } else {
+        allocate_implementation parent_allocate =
+            *get_sorted_list_allocator_allocate_impl_addr(init_context);
+
+        allocator_placement = parent_allocate(init_context, total_size);
+    }
+
+    if (allocator_placement == NULL) {
         return 6;
     }
 
@@ -131,8 +144,9 @@ int allocator_init(allocator_context init_context, allocator_context *where_to_i
     *get_sorted_list_allocator_first_block_addr(allocator_placement) = (char *) allocator_placement + get_sorted_list_allocator_meta_size();
     *get_sorted_list_allocator_allocate_impl_addr(allocator_placement) = allocate;
     *get_sorted_list_allocator_allocate_deimpl_addr(allocator_placement) = deallocate;
+    *get_sorted_list_allocator_available_space_size_addr(allocator_placement) = available_space_size - get_ancillary_block_meta_size();
     *get_sorted_list_allocator_fit_mode_addr(allocator_placement) = initial_fit_mode;
-    *get_ancillary_block_next_block_addr_addr(*get_sorted_list_allocator_first_block_addr(init_context)) = NULL;
+    *get_ancillary_block_next_block_addr_addr(*get_sorted_list_allocator_first_block_addr(allocator_placement)) = NULL;
 
     *where_to_init = allocator_placement;
 
