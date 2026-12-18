@@ -1,6 +1,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 typedef enum allocator_fit_mode {
  ALLOCATOR_FIT_MODE_FIRST,
@@ -39,6 +40,59 @@ void print_block(
     printf("State: %d\n", state);
 }
 
+int allocator_dump(
+    allocator_context const custom_manager,
+    void (*block_dump_callback)(
+        allocator_context const custom_manager,
+        void const *block_local_address_shift,
+        size_t block_size,
+        allocator_block_state block_state))
+{
+    if (custom_manager == NULL) {
+        return 1;
+    }
+
+    if (block_dump_callback == NULL) {
+        return 2;
+    }
+
+    allocator_block current_free = *get_sorted_list_allocator_first_block_addr(custom_manager);
+
+    char *current_block = (char *)custom_manager + get_sorted_list_allocator_meta_size();
+
+    char *end = current_block + *get_sorted_list_allocator_available_space_size_addr(custom_manager);
+
+    while (current_block < end) {
+        size_t block_size;
+        size_t meta_size;
+        allocator_block_state state;
+
+        if (current_block == current_free) {
+            state = ALLOCATOR_BLOCK_STATE_ANCILLARY;
+            block_size = *get_ancillary_block_size_addr(current_block);
+            meta_size = get_ancillary_block_meta_size();
+            current_free = *get_ancillary_block_next_block_addr_addr(current_free);
+        } else {
+            state = ALLOCATOR_BLOCK_STATE_OCCUPIED;
+            block_size = *get_occupied_block_size_addr(current_block);
+            meta_size = get_occupied_block_meta_size();
+        }
+
+        size_t shift = (size_t)(current_block - (char *)custom_manager) + meta_size;
+
+        block_dump_callback(
+            custom_manager,
+            shift,
+            block_size,
+            state
+        );
+
+        current_block += meta_size + block_size;
+    }
+
+    return 0;
+}   
+
 static size_t get_ancillary_block_meta_size() {
     return sizeof(size_t) + sizeof(void *);
 }
@@ -72,6 +126,10 @@ static size_t get_sorted_list_allocator_meta_size() {
     + sizeof(allocator_fit_mode);
 }
 
+static allocator_context *get_sorted_list_allocator_parent_context_addr(allocator_context target_manager) {
+    return (allocator_context *) target_manager;
+}
+
 static void **get_sorted_list_allocator_first_block_addr(allocator_context target_manager) {
     return (void **) get_sorted_list_allocator_parent_context_addr(target_manager) + 1;
 }
@@ -80,21 +138,104 @@ static allocate_implementation *get_sorted_list_allocator_allocate_impl_addr(all
     return (allocate_implementation *)(get_sorted_list_allocator_first_block_addr(target_manager) + 1);
 }
 
-static deallocate_implementation *get_sorted_list_allocator_allocate_deimpl_addr(allocator_context target_manager) {
-    return (deallocate_implementation *)(get_sorted_list_allocator_allocate_impl_addr(target_manager) + 1);
+static deallocate_implementation *get_sorted_list_allocator_deallocate_impl_addr( allocator_context target_manager) {
+    return (deallocate_implementation *) (get_sorted_list_allocator_allocate_impl_addr(target_manager) + 1);
 }
 
 static size_t *get_sorted_list_allocator_available_space_size_addr(
     allocator_context target_manager) {
-        return (size_t *) (get_sorted_list_allocator_allocate_deimpl_addr(target_manager) + 1);
+        return (size_t *) (get_sorted_list_allocator_deallocate_impl_addr(target_manager) + 1);
 }
 
 static allocator_fit_mode *get_sorted_list_allocator_fit_mode_addr(allocator_context target_manager) {
     return (allocator_fit_mode *)(get_sorted_list_allocator_available_space_size_addr(target_manager) + 1);
 }
 
-static allocator_context *get_sorted_list_allocator_parent_context_addr(allocator_context target_manager) {
-    return (allocator_context *) target_manager;
+
+int allocator_malloc(
+    allocator_context context,
+    size_t block_size,
+    allocator_block *result_target)
+{
+    if (result_target == NULL) {
+        return 2;
+    }
+
+    if (context == NULL) {
+        *result_target = malloc(block_size);
+    } else {
+        allocate_implementation allocate =
+            *get_sorted_list_allocator_allocate_impl_addr(context);
+
+        *result_target = allocate(context, block_size);
+    }
+
+    if (*result_target == NULL) {
+        return 1;
+    }
+
+    return 0;
+}
+
+int allocator_free(
+    allocator_context context,
+    allocator_block *to_deallocate)
+{
+    if (to_deallocate == NULL) {
+        return 2;
+    }
+
+    if (*to_deallocate == NULL) {
+        return 0;
+    }
+
+    if (context == NULL) {
+        free(*to_deallocate);
+    } else {
+        deallocate_implementation deallocate =
+            *get_sorted_list_allocator_deallocate_impl_addr(context);
+
+        deallocate(context, *to_deallocate);
+    }
+
+    *to_deallocate = NULL;
+
+    return 0;
+}
+
+int allocator_deinit(
+    allocator_context *to_deinit)
+{
+    if (to_deinit == NULL) {
+        return 1;
+    }
+
+    if (*to_deinit == NULL) {
+        return 0;
+    }
+
+    allocator_context parent =
+        *get_sorted_list_allocator_parent_context_addr(*to_deinit);
+
+    return allocator_free(parent, to_deinit);
+}
+
+int allocator_set_fit_mode(
+    allocator_context target,
+    allocator_fit_mode to_set)
+{
+    if (target == NULL) {
+        return 1;
+    }
+
+    if (to_set < ALLOCATOR_FIT_MODE_FIRST ||
+        to_set > ALLOCATOR_FIT_MODE_WORST) {
+        return 2;
+    }
+
+    *get_sorted_list_allocator_fit_mode_addr(target) = to_set;
+
+    return 0;
 }
 
 int allocator_init(allocator_context init_context, allocator_context *where_to_init,
@@ -140,13 +281,18 @@ int allocator_init(allocator_context init_context, allocator_context *where_to_i
         return 6;
     }
 
+    allocator_block first_block =
+    (char *)allocator_placement + get_sorted_list_allocator_meta_size();
+
     *get_sorted_list_allocator_parent_context_addr(allocator_placement) = init_context;
-    *get_sorted_list_allocator_first_block_addr(allocator_placement) = (char *) allocator_placement + get_sorted_list_allocator_meta_size();
+    *get_sorted_list_allocator_first_block_addr(allocator_placement) = first_block;
     *get_sorted_list_allocator_allocate_impl_addr(allocator_placement) = allocate;
-    *get_sorted_list_allocator_allocate_deimpl_addr(allocator_placement) = deallocate;
-    *get_sorted_list_allocator_available_space_size_addr(allocator_placement) = available_space_size - get_ancillary_block_meta_size();
+    *get_sorted_list_allocator_deallocate_impl_addr(allocator_placement) = deallocate;
+    *get_sorted_list_allocator_available_space_size_addr(allocator_placement) = available_space_size;
     *get_sorted_list_allocator_fit_mode_addr(allocator_placement) = initial_fit_mode;
-    *get_ancillary_block_next_block_addr_addr(*get_sorted_list_allocator_first_block_addr(allocator_placement)) = NULL;
+
+    *get_ancillary_block_size_addr(first_block) = available_space_size - get_ancillary_block_meta_size();
+    *get_ancillary_block_next_block_addr_addr(first_block) = NULL;
 
     *where_to_init = allocator_placement;
 
