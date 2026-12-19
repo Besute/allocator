@@ -1119,6 +1119,7 @@ int main(int argc, char *argv[]) {
     // Иницилизируем наш связный список
     status = read_students(argv[1], &list);
     if (status != 0) {
+        fprintf(stderr, "Reading error: %d\n", status);
         list_deinit(&list);
         allocator_deinit(&context);
         return status;
@@ -1133,6 +1134,7 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Sorting error: %d\n", status);
         list_deinit(&list);
         allocator_deinit(&context);
+        return status;
     }
 
     printf("Students:\n");
