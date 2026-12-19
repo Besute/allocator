@@ -31,6 +31,25 @@ void const *block_local_address_shift, size_t block_size,
 allocator_block_state block_state));
 int allocator_set_fit_mode(allocator_context target, allocator_fit_mode to_set);
 
+typedef struct student {
+    size_t id;
+    char name[11];
+    char surname[16];
+    char birthday[11];
+} student;
+
+typedef struct list_node {
+    student data;
+    struct list_node *next;
+} list_node;
+
+typedef struct singly_linked_list {
+    list_node *head;
+    list_node *tail;
+    size_t size;
+    allocator_context context;
+} singly_linked_list;
+
 void print_block(
     allocator_context const manager,
     void const *address,
@@ -530,13 +549,204 @@ void random_test(allocator_context context) {
     }
 }
 
+int list_init(singly_linked_list *list, allocator_context context) {
+    if (list == NULL) {
+        return 1;
+    }
+
+    list->head = NULL;
+    list->tail = NULL;
+    list->size = 0;
+    list->context = context;
+
+    return 0;
+}
+
+int list_push_back(singly_linked_list *list, student const *data) {
+    if (list == NULL) {
+        return 1;
+    }
+
+    if (data == NULL) {
+        return 2;
+    }
+
+    allocator_block block = NULL;
+
+    int status = allocator_malloc(
+        list->context,
+        sizeof(list_node),
+        &block
+    );
+
+    if (status != 0) {
+        return 3;
+    }
+
+    list_node *new_node = block;
+
+    new_node->data = *data;
+    new_node->next = NULL;
+
+    if (list->head == NULL) {
+        list->head = new_node;
+        list->tail = new_node;
+    } else {
+        list->tail->next = new_node;
+        list->tail = new_node;
+    }
+
+    ++list->size;
+
+    return 0;
+}
+
+int list_push_front(singly_linked_list *list, student const *data) {
+    if (list == NULL) {
+        return 1;
+    }
+
+    if (data == NULL) {
+        return 2;
+    }
+
+    allocator_block block = NULL;
+
+    if (allocator_malloc(
+            list->context,
+            sizeof(list_node),
+            &block) != 0) {
+        return 3;
+    }
+
+    list_node *new_node = block;
+
+    new_node->data = *data;
+    new_node->next = list->head;
+
+    if (list->head == NULL) {
+        list->tail = new_node;
+    }
+
+    list->head = new_node;
+    ++list->size;
+
+    return 0;
+}
+
+int list_pop_front(singly_linked_list *list) {
+    if (list == NULL) {
+        return 1;
+    }
+
+    if (list->head == NULL) {
+        return 2;
+    }
+
+    allocator_block block = list->head;
+
+    list->head = list->head->next;
+
+    if (list->head == NULL) {
+        list->tail = NULL;
+    }
+
+    --list->size;
+
+    return allocator_free(list->context, &block);
+}
+
+int list_deinit(singly_linked_list *list) {
+    if (list == NULL) {
+        return 1;
+    }
+
+    while (list->head != NULL) {
+        int status = list_pop_front(list);
+
+        if (status != 0) {
+            return status;
+        }
+    }
+
+    list->context = NULL;
+
+    return 0;
+}
+
+int list_print(singly_linked_list const *list) {
+    if (list == NULL) {
+        return 1;
+    }
+
+    list_node const *current = list->head;
+
+    while (current != NULL) {
+        printf(
+            "%zu %s %s %s\n",
+            current->data.id,
+            current->data.name,
+            current->data.surname,
+            current->data.birthday
+        );
+        current = current->next;
+    }
+
+    return 0;
+}
+
+// int main(void) {
+//     allocator_context context = NULL;
+//     int status;
+
+//     srand((unsigned)time(NULL));
+
+//     status = allocator_init(
+//         NULL,
+//         &context,
+//         allocator_sorted_list_allocate,
+//         allocator_sorted_list_deallocate,
+//         5267,
+//         ALLOCATOR_FIT_MODE_FIRST
+//     );
+
+//     if (status != 0) {
+//         printf("Allocator initialization error: %d\n", status);
+//         return 1;
+//     }
+
+//     printf("ALLOCATOR INITIAL STATE:\n");
+//     print_allocator(context);
+
+//     printf("\nFIRST FIT TEST:\n");
+//     random_test(context);
+
+//     printf("\nBEST FIT TEST:\n");
+//     allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_BEST);
+//     random_test(context);
+
+//     printf("\nWORST FIT TEST:\n");
+//     allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_WORST);
+//     random_test(context);
+
+//     printf("\nALLOCATOR FINAL STATE:\n");
+//     print_allocator(context);
+
+//     status = allocator_deinit(&context);
+
+//     if (status != 0) {
+//         printf("Allocator deinitialization error: %d\n", status);
+//         return 1;
+//     }
+
+//     return 0;
+// }
+
 int main(void) {
     allocator_context context = NULL;
-    int status;
+    singly_linked_list list;
 
-    srand((unsigned)time(NULL));
-
-    status = allocator_init(
+    int status = allocator_init(
         NULL,
         &context,
         allocator_sorted_list_allocate,
@@ -546,33 +756,35 @@ int main(void) {
     );
 
     if (status != 0) {
-        printf("Allocator initialization error: %d\n", status);
         return 1;
     }
 
-    printf("ALLOCATOR INITIAL STATE:\n");
-    print_allocator(context);
+    list_init(&list, context);
 
-    printf("\nFIRST FIT TEST:\n");
-    random_test(context);
+    student a = {2, "Boris", "Ivanov", "12.03.2007"};
+    student b = {1, "Alex", "Petrov", "14.09.2005"};
+    student c = {3, "Ivan", "Sidorov", "01.01.2006"};
 
-    printf("\nBEST FIT TEST:\n");
-    allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_BEST);
-    random_test(context);
-
-    printf("\nWORST FIT TEST:\n");
-    allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_WORST);
-    random_test(context);
-
-    printf("\nALLOCATOR FINAL STATE:\n");
-    print_allocator(context);
-
-    status = allocator_deinit(&context);
-
-    if (status != 0) {
-        printf("Allocator deinitialization error: %d\n", status);
-        return 1;
+    if (list_push_back(&list, &a) != 0 ||
+        list_push_back(&list, &b) != 0 ||
+        list_push_back(&list, &c) != 0) {
+        list_deinit(&list);
+        allocator_deinit(&context);
+        return 2;
     }
+
+    printf("Students:\n");
+    list_print(&list);
+
+    printf("\nAllocator state:\n");
+    allocator_dump(context, print_block);
+
+    list_deinit(&list);
+
+    printf("\nAfter list destruction:\n");
+    allocator_dump(context, print_block);
+
+    allocator_deinit(&context);
 
     return 0;
 }
