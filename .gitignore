@@ -1,0 +1,3 @@
+*.txt
+!.input.example.txt
+*.exe

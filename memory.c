@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <time.h>
 #include <string.h>
+#include <errno.h>
+#include <inttypes.h>
 
 typedef enum allocator_fit_mode {
 ALLOCATOR_FIT_MODE_FIRST,
@@ -742,7 +744,350 @@ int list_print(singly_linked_list const *list) {
 //     return 0;
 // }
 
+int validate_string(const char *str, size_t max_length) {
+    if (str == NULL) {
+        return 0;
+    }
+
+    size_t length = strlen(str);
+
+    if (length == 0 || length > max_length) {
+        return 0;
+    }
+
+    for (size_t i = 0; i < length; ++i) {
+        if (!((str[i] >= 'a' && str[i] <= 'z') ||
+              (str[i] >= 'A' && str[i] <= 'Z'))) {
+            return 0;
+        }
+    }
+
+    return 1;
+}
+
+int validate_id(const char *str, size_t *result) {
+    if (str == NULL || result == NULL || *str == '\0') {
+        return 0;
+    }
+    for (size_t i = 0; str[i] != '\0'; ++i) {
+        if (str[i] < '0' || str[i] > '9') {
+            return 0;
+        }
+    }
+    errno = 0;
+    uintmax_t value = strtoumax(str, NULL, 10);
+    if (errno == ERANGE || value == 0 || value > SIZE_MAX) {
+        return 0;
+    }
+    *result = (size_t)value;
+
+    return 1;
+}
+
+int is_leap_year(int year) {
+    return (year % 4 == 0 && year % 100 != 0) ||
+           year % 400 == 0;
+}
+
+long date_to_days(int day, int month, int year) {
+    static const int days_in_month[] = {
+        31, 28, 31, 30, 31, 30,
+        31, 31, 30, 31, 30, 31
+    };
+
+    if (year < 1 || month < 1 || month > 12) {
+        return -1;
+    }
+
+    int max_day = days_in_month[month - 1];
+
+    if (month == 2 && is_leap_year(year)) {
+        ++max_day;
+    }
+
+    if (day < 1 || day > max_day) {
+        return -1;
+    }
+
+    long previous_years = year - 1;
+    long days = previous_years * 365L + previous_years / 4 - previous_years / 100 + previous_years / 400;
+
+    for (int i = 0; i < month - 1; ++i) {
+        days += days_in_month[i];
+    }
+
+    if (month > 2 && is_leap_year(year)) {
+        ++days;
+    }
+
+    return days + day;
+}
+
+long get_current_days(void) {
+    time_t now = time(NULL);
+
+    if (now == (time_t)-1) {
+        return -1;
+    }
+
+    struct tm *current = localtime(&now);
+
+    if (current == NULL) {
+        return -1;
+    }
+
+    return date_to_days(
+        current->tm_mday,
+        current->tm_mon + 1,
+        current->tm_year + 1900
+    );
+}
+
+long parse_birthday(const char *birthday) {
+    if (birthday == NULL || strlen(birthday) != 10) {
+        return -1;
+    }
+
+    for (size_t i = 0; i < 10; ++i) {
+        if (i == 2 || i == 5) {
+            if (birthday[i] != '.') {
+                return -1;
+            }
+        } else {
+            if (birthday[i] < '0' || birthday[i] > '9') {
+                return -1;
+            }
+        }
+    }
+
+    int day = atoi(birthday);
+    int month = atoi(birthday + 3);
+    int year = atoi(birthday + 6);
+
+    return date_to_days(day, month, year);
+}
+
+int validate_birthday(const char *birthday, long current_days) {
+    long birth_days = parse_birthday(birthday);
+    return birth_days != -1 && birth_days <= current_days;
+}
+
+int read_students(const char *filename, singly_linked_list *list) {
+    if (filename == NULL || list == NULL) {
+        return 1;
+    }
+
+    FILE *file = fopen(filename, "r");
+
+    if (file == NULL) {
+        return 2;
+    }
+
+    long current_days = get_current_days();
+
+    if (current_days == -1) {
+        fclose(file);
+        return 3;
+    }
+
+    char line[256];
+    size_t line_number = 0;
+
+    while (fgets(line, sizeof(line), file) != NULL) {
+        ++line_number;
+
+        if (strchr(line, '\n') == NULL && !feof(file)) {
+            fprintf(stderr, "Line %zu is too long\n", line_number);
+            fclose(file);
+            return 4;
+        }
+
+        char *id = strtok(line, " \t\r\n");
+        char *name = strtok(NULL, " \t\r\n");
+        char *surname = strtok(NULL, " \t\r\n");
+        char *birthday = strtok(NULL, " \t\r\n");
+        char *extra = strtok(NULL, " \t\r\n");
+
+        if (id == NULL) {
+            continue;
+        }
+
+        student data;
+
+        if (name == NULL || surname == NULL ||
+            birthday == NULL || extra != NULL ||
+            !validate_id(id, &data.id) ||
+            !validate_string(name, 10) ||
+            !validate_string(surname, 15) ||
+            !validate_birthday(birthday, current_days)) {
+
+            fprintf(stderr, "Invalid data in line %zu\n", line_number);
+
+            fclose(file);
+            return 4;
+        }
+
+        strcpy(data.name, name);
+        strcpy(data.surname, surname);
+        strcpy(data.birthday, birthday);
+
+        if (list_push_back(list, &data) != 0) {
+            fclose(file);
+            return 5;
+        }
+    }
+
+    if (ferror(file)) {
+        fclose(file);
+        return 6;
+    }
+
+    fclose(file);
+
+    return 0;
+}
+
+int student_compare(const student *first, const student *second, long current_days) {
+    long first_age =
+        current_days - parse_birthday(first->birthday);
+
+    long second_age =
+        current_days - parse_birthday(second->birthday);
+
+    if (first_age > second_age) {
+        return -1;
+    }
+
+    if (first_age < second_age) {
+        return 1;
+    }
+
+    return 0;
+}
+
+static list_node *split_list(list_node *head) {
+    list_node *slow = head;
+    list_node *fast = head->next;
+
+    while (fast != NULL && fast->next != NULL) {
+        slow = slow->next;
+        fast = fast->next->next;
+    }
+
+    list_node *second = slow->next;
+
+    slow->next = NULL;
+
+    return second;
+}
+
+static list_node *merge_lists(list_node *left, list_node *right, long current_days) {
+    list_node dummy = {0};
+    list_node *tail = &dummy;
+
+    while (left != NULL && right != NULL) {
+        if (student_compare(
+                &left->data,
+                &right->data,
+                current_days) <= 0) {
+
+            tail->next = left;
+            left = left->next;
+        } else {
+            tail->next = right;
+            right = right->next;
+        }
+
+        tail = tail->next;
+    }
+
+    if (left != NULL) {
+        tail->next = left;
+    } else {
+        tail->next = right;
+    }
+
+    return dummy.next;
+}
+
+static list_node *merge_sort(list_node *head, long current_days) {
+    if (head == NULL || head->next == NULL) {
+        return head;
+    }
+
+    list_node *second = split_list(head);
+
+    list_node *left = merge_sort(head, current_days);
+    list_node *right = merge_sort(second, current_days);
+
+    return merge_lists(left, right, current_days);
+}
+
+int list_sort(singly_linked_list *list) {
+    if (list == NULL) {
+        return 1;
+    }
+
+    if (list->size < 2) {
+        return 0;
+    }
+
+    long current_days = get_current_days();
+
+    if (current_days == -1) {
+        return 2;
+    }
+
+    list->head = merge_sort(list->head, current_days);
+
+    list->tail = list->head;
+
+    while (list->tail->next != NULL) {
+        list->tail = list->tail->next;
+    }
+
+    return 0;
+}
+
+int write_students(const char *filename, const singly_linked_list *list) {
+    if (filename == NULL || list == NULL) {
+        return 1;
+    }
+
+    FILE *file = fopen(filename, "w");
+
+    if (file == NULL) {
+        return 2;
+    }
+
+    const list_node *current = list->head;
+
+    while (current != NULL) {
+        if (fprintf(
+                file,
+                "%zu %s %s %s\n",
+                current->data.id,
+                current->data.name,
+                current->data.surname,
+                current->data.birthday) < 0) {
+
+            fclose(file);
+            return 3;
+        }
+
+        current = current->next;
+    }
+
+    if (fclose(file) != 0) {
+        return 3;
+    }
+
+    return 0;
+}
+
 int main(void) {
+
+    // Основная иницилизация
     allocator_context context = NULL;
     singly_linked_list list;
 
@@ -751,7 +1096,7 @@ int main(void) {
         &context,
         allocator_sorted_list_allocate,
         allocator_sorted_list_deallocate,
-        5267,
+        10000,
         ALLOCATOR_FIT_MODE_FIRST
     );
 
@@ -759,6 +1104,7 @@ int main(void) {
         return 1;
     }
 
+    // Иницилизируем наш связный список
     list_init(&list, context);
 
     student a = {2, "Boris", "Ivanov", "12.03.2007"};
@@ -776,15 +1122,73 @@ int main(void) {
     printf("Students:\n");
     list_print(&list);
 
-    printf("\nAllocator state:\n");
-    allocator_dump(context, print_block);
-
-    list_deinit(&list);
-
-    printf("\nAfter list destruction:\n");
-    allocator_dump(context, print_block);
-
-    allocator_deinit(&context);
+    
 
     return 0;
 }
+
+// Инструкция 
+
+// Работа с аллокатором:
+
+// Иницилизация:
+// allocator_context context = NULL;
+//     singly_linked_list list;
+
+//     int status = allocator_init(
+//         NULL,
+//         &context,
+//         allocator_sorted_list_allocate,
+//         allocator_sorted_list_deallocate,
+//         10000,
+//         ALLOCATOR_FIT_MODE_FIRST
+//     );
+
+
+// Выделение памяти / освобождение памяти
+// allocator_block block = NULL;
+
+// allocator_malloc(context, 100, &block); / allocator_free(context, &block);
+
+// Изменение режима:
+// allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_FIRST);
+// allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_BEST);
+// allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_WORST);
+
+// Просмотр состояния:
+// allocator_dump(context, print_block);
+
+// Уничтожение аллокатора:
+// allocator_deinit(&context);
+
+// Однонаправленный список:
+
+// Иницилизация
+
+// singly_linked_list list;
+// list_init(&list, context);
+
+// Студент:
+
+// student data = { id, "name", "surname", "bi.rt.hday"};
+
+// Работа с самим списком:
+//list_push_back(&list, &data); list_push_front(&list, &data); list_pop_front(&list); size_t size = list.size;
+// list_deinit(&list); (уничтожение списка) list_print(&list); (вывод списка)
+
+// Валидация:
+
+// size_t id;
+// validate_id("123", &id);
+// validate_string("Boris", 10);
+// validate_string("Ivanov", 15);
+// is_leap_year(2024);
+// validate_birthday("12.03.2007", get_current_days());
+
+// long age = get_current_days() - parse_birthday("12.03.2007"); (возраст в днях)
+
+// Файлы и сортировка:
+
+// read_students("input.txt", &list);
+// list_sort(&list);
+// write_students("output.txt", &list);
