@@ -697,53 +697,6 @@ int list_print(singly_linked_list const *list) {
     return 0;
 }
 
-// int main(void) {
-//     allocator_context context = NULL;
-//     int status;
-
-//     srand((unsigned)time(NULL));
-
-//     status = allocator_init(
-//         NULL,
-//         &context,
-//         allocator_sorted_list_allocate,
-//         allocator_sorted_list_deallocate,
-//         5267,
-//         ALLOCATOR_FIT_MODE_FIRST
-//     );
-
-//     if (status != 0) {
-//         printf("Allocator initialization error: %d\n", status);
-//         return 1;
-//     }
-
-//     printf("ALLOCATOR INITIAL STATE:\n");
-//     print_allocator(context);
-
-//     printf("\nFIRST FIT TEST:\n");
-//     random_test(context);
-
-//     printf("\nBEST FIT TEST:\n");
-//     allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_BEST);
-//     random_test(context);
-
-//     printf("\nWORST FIT TEST:\n");
-//     allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_WORST);
-//     random_test(context);
-
-//     printf("\nALLOCATOR FINAL STATE:\n");
-//     print_allocator(context);
-
-//     status = allocator_deinit(&context);
-
-//     if (status != 0) {
-//         printf("Allocator deinitialization error: %d\n", status);
-//         return 1;
-//     }
-
-//     return 0;
-// }
-
 int validate_string(const char *str, size_t max_length) {
     if (str == NULL) {
         return 0;
@@ -1085,7 +1038,60 @@ int write_students(const char *filename, const singly_linked_list *list) {
     return 0;
 }
 
-int main(void) {
+
+// Проверка аллокатора
+// int main(void) {
+//     allocator_context context = NULL;
+//     int status;
+
+//     srand((unsigned)time(NULL));
+
+//     status = allocator_init(
+//         NULL,
+//         &context,
+//         allocator_sorted_list_allocate,
+//         allocator_sorted_list_deallocate,
+//         5267,
+//         ALLOCATOR_FIT_MODE_FIRST
+//     );
+
+//     if (status != 0) {
+//         printf("Allocator initialization error: %d\n", status);
+//         return 1;
+//     }
+
+//     printf("ALLOCATOR INITIAL STATE:\n");
+//     print_allocator(context);
+
+//     printf("\nFIRST FIT TEST:\n");
+//     random_test(context);
+
+//     printf("\nBEST FIT TEST:\n");
+//     allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_BEST);
+//     random_test(context);
+
+//     printf("\nWORST FIT TEST:\n");
+//     allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_WORST);
+//     random_test(context);
+
+//     printf("\nALLOCATOR FINAL STATE:\n");
+//     print_allocator(context);
+
+//     status = allocator_deinit(&context);
+
+//     if (status != 0) {
+//         printf("Allocator deinitialization error: %d\n", status);
+//         return 1;
+//     }
+
+//     return 0;
+// }
+
+int main(int argc, char *argv[]) {
+
+    if (argc < 3) {
+        return -1;
+    }
 
     // Основная иницилизация
     allocator_context context = NULL;
@@ -1104,27 +1110,43 @@ int main(void) {
         return 1;
     }
 
+    status = list_init(&list, context);
+    if (status != 0) {
+        allocator_deinit(&context);
+        return 3;
+    }
+
     // Иницилизируем наш связный список
-    list_init(&list, context);
-
-    student a = {2, "Boris", "Ivanov", "12.03.2007"};
-    student b = {1, "Alex", "Petrov", "14.09.2005"};
-    student c = {3, "Ivan", "Sidorov", "01.01.2006"};
-
-    if (list_push_back(&list, &a) != 0 ||
-        list_push_back(&list, &b) != 0 ||
-        list_push_back(&list, &c) != 0) {
+    status = read_students(argv[1], &list);
+    if (status != 0) {
         list_deinit(&list);
         allocator_deinit(&context);
-        return 2;
+        return status;
+    }
+
+
+    printf("Students:\n");
+    list_print(&list);
+
+    status = list_sort(&list);
+    if (status != 0) {
+        fprintf(stderr, "Sorting error: %d\n", status);
+        list_deinit(&list);
+        allocator_deinit(&context);
     }
 
     printf("Students:\n");
     list_print(&list);
 
+    status = write_students(argv[2], &list);
+    if (status != 0) {
+        fprintf(stderr, "Writing error: %d\n", status);
+    }
     
+    list_deinit(&list);
+    allocator_deinit(&context);
 
-    return 0;
+    return status;
 }
 
 // Инструкция 
