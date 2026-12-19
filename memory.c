@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <time.h>
+#include <string.h>
 
 typedef enum allocator_fit_mode {
 ALLOCATOR_FIT_MODE_FIRST,
@@ -35,9 +37,16 @@ void print_block(
     size_t size,
     allocator_block_state state)
 {
-    printf("Address: %p\n", address);
-    printf("Size: %zu\n", size);
-    printf("State: %d\n", state);
+    printf("%c%zu|", state == ALLOCATOR_BLOCK_STATE_ANCILLARY
+        ? 'A'
+        : 'O', size);
+}
+
+void print_allocator(allocator_context context)
+{
+    printf("|");
+    allocator_dump(context, print_block);
+    printf("\n");
 }
 
 static size_t get_ancillary_block_meta_size() {
@@ -435,7 +444,135 @@ static void allocator_sorted_list_deallocate(void *buffer, void *to_deallocate) 
     }
 }
 
-int main() {
+#define MAX_BLOCKS_COUNT 100
+#define MIN_BLOCK_SIZE 8
+#define MAX_BLOCK_SIZE 67
+#define ITERATIONS 10000
+
+void random_test(allocator_context context) {
+    allocator_block allocated_blocks[MAX_BLOCKS_COUNT] = {NULL};
+    size_t allocated_blocks_count = 0;
+
+    size_t block_idx;
+    size_t block_size;
+    int status;
+
+    for (size_t iteration = 1; iteration <= ITERATIONS; ++iteration) {
+        printf("ITERATION #%06zu: ", iteration);
+
+        switch (rand() % 2) {
+            case 0:
+                if (allocated_blocks_count == MAX_BLOCKS_COUNT) {
+                    printf("Maximum blocks count reached\n");
+                    break;
+                }
+                block_size = rand() % (MAX_BLOCK_SIZE - MIN_BLOCK_SIZE + 1) + MIN_BLOCK_SIZE;
+                status = allocator_malloc(
+                    context,
+                    block_size,
+                    &allocated_blocks[allocated_blocks_count]
+                );
+                if (status == 0) {
+                    printf("Allocated %zu bytes\n", block_size);
+
+                    memset(
+                        allocated_blocks[allocated_blocks_count],
+                        0xAB,
+                        block_size
+                    );
+
+                    ++allocated_blocks_count;
+                } else {
+                    printf("Failed to allocate %zu bytes\n", block_size);
+                }
+
+                break;
+
+            case 1:
+                if (allocated_blocks_count == 0) {
+                    printf("No blocks to deallocate\n");
+                    break;
+                }
+
+                block_idx = rand() % allocated_blocks_count;
+
+                status = allocator_free(context, &allocated_blocks[block_idx]);
+
+                if (status == 0) {
+                    printf("Deallocated block #%zu\n", block_idx);
+
+                    allocated_blocks[block_idx] = allocated_blocks[allocated_blocks_count - 1];
+                    allocated_blocks[allocated_blocks_count - 1] = NULL;
+                    --allocated_blocks_count;
+                }
+
+                break;
+        }
+
+        print_allocator(context);
+    }
+
+    printf("\nDEALLOCATION OF ALL LEFT BLOCKS:\n");
+
+    while (allocated_blocks_count > 0) {
+        block_idx = rand() % allocated_blocks_count;
+
+        allocator_free(context, &allocated_blocks[block_idx]);
+
+        allocated_blocks[block_idx] =
+            allocated_blocks[allocated_blocks_count - 1];
+
+        allocated_blocks[allocated_blocks_count - 1] = NULL;
+
+        --allocated_blocks_count;
+
+        print_allocator(context);
+    }
+}
+
+int main(void) {
+    allocator_context context = NULL;
+    int status;
+
+    srand((unsigned)time(NULL));
+
+    status = allocator_init(
+        NULL,
+        &context,
+        allocator_sorted_list_allocate,
+        allocator_sorted_list_deallocate,
+        5267,
+        ALLOCATOR_FIT_MODE_FIRST
+    );
+
+    if (status != 0) {
+        printf("Allocator initialization error: %d\n", status);
+        return 1;
+    }
+
+    printf("ALLOCATOR INITIAL STATE:\n");
+    print_allocator(context);
+
+    printf("\nFIRST FIT TEST:\n");
+    random_test(context);
+
+    printf("\nBEST FIT TEST:\n");
+    allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_BEST);
+    random_test(context);
+
+    printf("\nWORST FIT TEST:\n");
+    allocator_set_fit_mode(context, ALLOCATOR_FIT_MODE_WORST);
+    random_test(context);
+
+    printf("\nALLOCATOR FINAL STATE:\n");
+    print_allocator(context);
+
+    status = allocator_deinit(&context);
+
+    if (status != 0) {
+        printf("Allocator deinitialization error: %d\n", status);
+        return 1;
+    }
 
     return 0;
 }
