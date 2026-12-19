@@ -4,29 +4,29 @@
 #include <stdint.h>
 
 typedef enum allocator_fit_mode {
- ALLOCATOR_FIT_MODE_FIRST,
- ALLOCATOR_FIT_MODE_BEST,
- ALLOCATOR_FIT_MODE_WORST
+ALLOCATOR_FIT_MODE_FIRST,
+ALLOCATOR_FIT_MODE_BEST,
+ALLOCATOR_FIT_MODE_WORST
 } allocator_fit_mode;
 typedef void *(*allocate_implementation)(void *buffer, size_t block_size);
 typedef void (*deallocate_implementation)(void *buffer, void *to_deallocate);
 typedef enum allocator_block_state {
- ALLOCATOR_BLOCK_STATE_ANCILLARY,
- ALLOCATOR_BLOCK_STATE_OCCUPIED
+ALLOCATOR_BLOCK_STATE_ANCILLARY,
+ALLOCATOR_BLOCK_STATE_OCCUPIED
 } allocator_block_state;
 typedef void *allocator_context;
 typedef void *allocator_block;  
 // typedef void *allocator_block_const;
 int allocator_init(allocator_context init_context, allocator_context *to_init,
- allocate_implementation allocate, deallocate_implementation deallocate,
- size_t available_space_size, allocator_fit_mode initial_fit_mode);
+allocate_implementation allocate, deallocate_implementation deallocate,
+size_t available_space_size, allocator_fit_mode initial_fit_mode);
 int allocator_deinit(allocator_context *to_deinit);
 int allocator_malloc(allocator_context context, size_t block_size, allocator_block *result_target);
 int allocator_free(allocator_context context, allocator_block *to_deallocate);
 int allocator_dump(allocator_context const custom_manager,
- void (*block_dump_callback)(allocator_context const custom_manager,
- void const *block_local_address_shift, size_t block_size,
- allocator_block_state block_state));
+void (*block_dump_callback)(allocator_context const custom_manager,
+void const *block_local_address_shift, size_t block_size,
+allocator_block_state block_state));
 int allocator_set_fit_mode(allocator_context target, allocator_fit_mode to_set);
 
 void print_block(
@@ -39,59 +39,6 @@ void print_block(
     printf("Size: %zu\n", size);
     printf("State: %d\n", state);
 }
-
-int allocator_dump(
-    allocator_context const custom_manager,
-    void (*block_dump_callback)(
-        allocator_context const custom_manager,
-        void const *block_local_address_shift,
-        size_t block_size,
-        allocator_block_state block_state))
-{
-    if (custom_manager == NULL) {
-        return 1;
-    }
-
-    if (block_dump_callback == NULL) {
-        return 2;
-    }
-
-    allocator_block current_free = *get_sorted_list_allocator_first_block_addr(custom_manager);
-
-    char *current_block = (char *)custom_manager + get_sorted_list_allocator_meta_size();
-
-    char *end = current_block + *get_sorted_list_allocator_available_space_size_addr(custom_manager);
-
-    while (current_block < end) {
-        size_t block_size;
-        size_t meta_size;
-        allocator_block_state state;
-
-        if (current_block == current_free) {
-            state = ALLOCATOR_BLOCK_STATE_ANCILLARY;
-            block_size = *get_ancillary_block_size_addr(current_block);
-            meta_size = get_ancillary_block_meta_size();
-            current_free = *get_ancillary_block_next_block_addr_addr(current_free);
-        } else {
-            state = ALLOCATOR_BLOCK_STATE_OCCUPIED;
-            block_size = *get_occupied_block_size_addr(current_block);
-            meta_size = get_occupied_block_meta_size();
-        }
-
-        size_t shift = (size_t)(current_block - (char *)custom_manager) + meta_size;
-
-        block_dump_callback(
-            custom_manager,
-            shift,
-            block_size,
-            state
-        );
-
-        current_block += meta_size + block_size;
-    }
-
-    return 0;
-}   
 
 static size_t get_ancillary_block_meta_size() {
     return sizeof(size_t) + sizeof(void *);
@@ -150,6 +97,59 @@ static size_t *get_sorted_list_allocator_available_space_size_addr(
 static allocator_fit_mode *get_sorted_list_allocator_fit_mode_addr(allocator_context target_manager) {
     return (allocator_fit_mode *)(get_sorted_list_allocator_available_space_size_addr(target_manager) + 1);
 }
+
+int allocator_dump(
+    allocator_context const custom_manager,
+    void (*block_dump_callback)(
+        allocator_context const custom_manager,
+        void const *block_local_address_shift,
+        size_t block_size,
+        allocator_block_state block_state))
+{
+    if (custom_manager == NULL) {
+        return 1;
+    }
+
+    if (block_dump_callback == NULL) {
+        return 2;
+    }
+
+    allocator_block current_free = *get_sorted_list_allocator_first_block_addr(custom_manager);
+
+    char *current_block = (char *)custom_manager + get_sorted_list_allocator_meta_size();
+
+    char *end = current_block + *get_sorted_list_allocator_available_space_size_addr(custom_manager);
+
+    while (current_block < end) {
+        size_t block_size;
+        size_t meta_size;
+        allocator_block_state state;
+
+        if (current_block == current_free) {
+            state = ALLOCATOR_BLOCK_STATE_ANCILLARY;
+            block_size = *get_ancillary_block_size_addr(current_block);
+            meta_size = get_ancillary_block_meta_size();
+            current_free = *get_ancillary_block_next_block_addr_addr(current_free);
+        } else {
+            state = ALLOCATOR_BLOCK_STATE_OCCUPIED;
+            block_size = *get_occupied_block_size_addr(current_block);
+            meta_size = get_occupied_block_meta_size();
+        }
+
+        size_t shift = (size_t)(current_block - (char *)custom_manager) + meta_size;
+
+        block_dump_callback(
+            custom_manager,
+            (void const *)(uintptr_t)shift,
+            block_size,
+            state
+        );
+
+        current_block += meta_size + block_size;
+    }
+
+    return 0;
+}   
 
 
 int allocator_malloc(
@@ -239,8 +239,8 @@ int allocator_set_fit_mode(
 }
 
 int allocator_init(allocator_context init_context, allocator_context *where_to_init,
- allocate_implementation allocate, deallocate_implementation deallocate,
- size_t available_space_size, allocator_fit_mode initial_fit_mode) {
+allocate_implementation allocate, deallocate_implementation deallocate,
+size_t available_space_size, allocator_fit_mode initial_fit_mode) {
 
     void *allocator_placement;
     
@@ -256,9 +256,9 @@ int allocator_init(allocator_context init_context, allocator_context *where_to_i
     if (available_space_size < get_ancillary_block_meta_size()) {
         return 4;
     }
-    if (initial_fit_mode < 0 || initial_fit_mode > 2) {
+    if (initial_fit_mode < ALLOCATOR_FIT_MODE_FIRST || initial_fit_mode > ALLOCATOR_FIT_MODE_WORST) {
         return 5;
-    }
+}
 
 
     if (available_space_size >
@@ -300,6 +300,87 @@ int allocator_init(allocator_context init_context, allocator_context *where_to_i
 }
 
 
+static void *allocator_sorted_list_allocate(void *buffer, size_t block_size) {
+    if (buffer == NULL) {
+        return NULL;
+    }
+
+    allocator_context context = buffer;
+
+    allocator_block current = *get_sorted_list_allocator_first_block_addr(context);
+
+    allocator_block previous = NULL;
+    allocator_block selected = NULL;
+    allocator_block selected_previous = NULL;
+
+    allocator_fit_mode fit_mode = *get_sorted_list_allocator_fit_mode_addr(context);
+
+    while (current != NULL) {
+        size_t current_size = *get_ancillary_block_size_addr(current);
+
+        if (current_size >= block_size) {
+            int should_select = 0;
+
+            if (selected == NULL) {
+                should_select = 1;
+            } else {
+                size_t selected_size = *get_ancillary_block_size_addr(selected);
+
+                if (fit_mode == ALLOCATOR_FIT_MODE_BEST) {
+                    should_select = current_size < selected_size;
+                } else if (fit_mode == ALLOCATOR_FIT_MODE_WORST) {
+                    should_select = current_size > selected_size;
+                }
+            }
+
+            if (should_select) {
+                selected = current;
+                selected_previous = previous;
+            }
+
+            if (fit_mode == ALLOCATOR_FIT_MODE_FIRST) {
+                break;
+            }
+        }
+
+        previous = current;
+        current = *get_ancillary_block_next_block_addr_addr(current);
+    }
+
+    if (selected == NULL) {
+        return NULL;
+    }
+
+    size_t selected_size = *get_ancillary_block_size_addr(selected);
+    size_t meta_size = get_ancillary_block_meta_size();
+
+    allocator_block next = *get_ancillary_block_next_block_addr_addr(selected);
+    allocator_block *link;
+
+    if (selected_previous == NULL) {
+        link = get_sorted_list_allocator_first_block_addr(context);
+    } else {
+        link = get_ancillary_block_next_block_addr_addr(selected_previous);
+    }
+
+    if (selected_size - block_size < meta_size) {
+        block_size = selected_size;
+        *link = next;
+    } else {
+        allocator_block remaining = (char *) selected + get_occupied_block_meta_size() + block_size;
+
+        *get_ancillary_block_size_addr(remaining) = selected_size - block_size - meta_size;
+
+        *get_ancillary_block_next_block_addr_addr(remaining) = next;
+
+        *link = remaining;
+    }
+
+    *get_occupied_block_size_addr(selected) = block_size;
+    *get_occupied_block_owning_allocator(selected) = context;
+
+    return (char *) selected + get_occupied_block_meta_size();
+}
 
 int main() {
 
