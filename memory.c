@@ -382,6 +382,59 @@ static void *allocator_sorted_list_allocate(void *buffer, size_t block_size) {
     return (char *) selected + get_occupied_block_meta_size();
 }
 
+static void allocator_sorted_list_deallocate(void *buffer, void *to_deallocate) {
+   if (buffer == NULL || to_deallocate == NULL) {
+        return;
+    }
+    
+    allocator_context context = buffer;
+
+    char *start = (char *)context + get_sorted_list_allocator_meta_size();
+    char *end = start + *get_sorted_list_allocator_available_space_size_addr(context);
+
+    if ((uintptr_t)to_deallocate < (uintptr_t)(start + get_occupied_block_meta_size()) 
+    || (uintptr_t)to_deallocate > (uintptr_t)end) {
+        return;
+    }
+
+    allocator_block block = (char *)to_deallocate - get_occupied_block_meta_size();
+    if (*get_occupied_block_owning_allocator(block) != context) {
+        return;
+    }
+
+    allocator_block current = *get_sorted_list_allocator_first_block_addr(context);
+    allocator_block previous = NULL;
+    while (current != NULL && (char *)current < (char *)block) {
+        previous = current;
+        current = *get_ancillary_block_next_block_addr_addr(current);
+    }
+
+    size_t meta_size = get_ancillary_block_meta_size();
+    size_t block_size = *get_occupied_block_size_addr(block);
+
+    char *block_end = (char *)block + meta_size + block_size;
+    
+    if (current != NULL && block_end == (char *)current) {
+        *get_ancillary_block_size_addr(block) += meta_size + *get_ancillary_block_size_addr(current);
+        *get_ancillary_block_next_block_addr_addr(block) = *get_ancillary_block_next_block_addr_addr(current);
+    } else {
+        *get_ancillary_block_next_block_addr_addr(block) = current;
+    }
+
+    if (previous == NULL) {
+        *get_sorted_list_allocator_first_block_addr(context) = block;
+    } else {
+        char *previous_end = (char *)previous + meta_size + *get_ancillary_block_size_addr(previous);
+
+        if (previous_end == (char *)block) {
+            *get_ancillary_block_size_addr(previous) += meta_size + *get_ancillary_block_size_addr(block);
+            *get_ancillary_block_next_block_addr_addr(previous) = *get_ancillary_block_next_block_addr_addr(block);
+        } else {
+            *get_ancillary_block_next_block_addr_addr(previous) = block;
+        }
+    }
+}
+
 int main() {
 
     return 0;
